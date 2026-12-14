@@ -613,53 +613,37 @@ def cluster_permutation_p(flags: pd.Series, cohort: pd.Series, donor: pd.Series,
 
 
 def aggregate_table(items: pd.DataFrame, agreement: dict) -> str:
+    """Table S8: what each inspected aggregate held, per cohort. Contact is reported in the Results text."""
     ref = items[items["rater"] == REFERENCE]
     cohorts = ["control", "pasc", "all"]
+    parts = {c: ref if c == "all" else ref[ref["cohort"] == c] for c in cohorts}
 
-    def cell(k: int, n: int, ci: bool) -> str:
-        if not ci:
-            return rf"\num{{{k}}} (\num{{{100 * k / n:.0f}}})"
-        lo, hi = wilson(k, n)
-        return rf"\num{{{k}}} (\num{{{100 * k / n:.0f}}}) [\num{{{100 * lo:.0f}}}, \num{{{100 * hi:.0f}}}]"
+    def row(name: str, mask) -> str:
+        cells = []
+        for c in cohorts:
+            k = int(mask(parts[c]).sum())
+            cells.append(rf"\num{{{k}}}")
+        return rf"{name} & " + " & ".join(cells) + r" \\"
 
-    def rows_for(column: str, levels: list[str], names: dict[str, str], subset: pd.DataFrame) -> list[str]:
-        out = []
-        for level in levels:
-            values = []
-            for cohort in cohorts:
-                part = subset if cohort == "all" else subset[subset["cohort"] == cohort]
-                values.append(cell(int((part[column] == level).sum()), len(part), cohort == "all"))
-            out.append(rf"\quad {names[level]} & " + " & ".join(values) + r" \\")
-        return out
-
-    n = {c: len(ref) if c == "all" else int((ref["cohort"] == c).sum()) for c in cohorts}
-    multi = ref[ref["composition"] != "single_cell"]
-    body = [r"\multicolumn{4}{@{}l}{\textit{Composition}} \\"]
-    group_rows = rows_for("group", GROUP_ORDER, {
-        "platelet": "Platelet-containing", "rbc_only": r"\Gls{rbc} only",
-        "single_cell": "A single cell", "indeterminate": "Indeterminate"}, ref)
-    body += group_rows[:1]
-    body += rows_for("composition", ["platelets_only", "platelets_and_rbcs"], {
-        "platelets_only": r"\quad Platelets only", "platelets_and_rbcs": r"\quad Platelets and \glspl{rbc}"}, ref)
-    body += group_rows[1:]
-    body.append(r"\addlinespace")
-    body.append(r"\multicolumn{4}{@{}l}{\textit{Contact, objects of two or more cells}} \\")
-    body += rows_for("contact", CONTACTS, {
-        "contact": "Apparent contact", "coincidence": "Possible coincidence", "cannot_tell": "Cannot tell"}, multi)
+    names = {"platelets_only": "Platelets only", "platelets_and_rbcs": r"Platelets and \glspl{rbc}",
+             "rbcs_only": r"\Glspl{rbc} only", "single_cell": "Single cell",
+             "debris_other": "Debris", "cannot_tell": "Undecidable"}
+    # Every class is listed, except an empty undecidable class.
+    undecidable = int((ref["composition"] == "cannot_tell").sum())
+    classes = [c for c in COMPOSITIONS if c != "cannot_tell" or undecidable]
+    body = [r"Aggregates inspected & " + " & ".join(rf"\num{{{len(parts[c])}}}" for c in cohorts) + r" \\",
+            r"\midrule"]
+    body += [row(names[c], lambda d, c=c: d["composition"] == c) for c in classes]
     caption = (
-        r"\textbf{Composition of aggregates in the \gls{hpo} fraction, inspected by eye.} "
-        rf"Sixty aggregate objects were drawn at random, {n['control']} per cohort. "
-        r"They were dealt evenly over the participants and excluded every event of the validation sets. "
-        r"The independent annotator viewed the brightfield image with the PAC-1, CD62P and CD235a channels. "
-        r"The object was outlined, and participant, cohort and the classes of the pipeline were hidden. "
-        r"A single cell is an object that the pipeline split into two or more masks. "
-        r"Indeterminate objects held debris or could not be judged. "
-        r"Contact was judged only for objects of two or more cells. "
-        rf"Annotator~1 inspected the same objects. The two agreed on composition for "
-        rf"{agreement['composition_agree']} of {agreement['n']} objects, $\kappa = {agreement['composition_kappa']:.2f}$. "
-        rf"They agreed on contact for {agreement['contact_agree']} of {agreement['contact_n']} objects. "
-        r"Entries are counts with percentages in parentheses. "
-        r"The column for all participants adds the 95\% Wilson confidence interval in brackets."
+        r"\textbf{Composition of aggregates in the \gls{hpo} fraction, as identified by an independent annotator.} "
+        rf"Sixty aggregates were drawn at random, {len(parts['control'])} per cohort, spread evenly over the participants. "
+        r"None had been used in earlier validation. "
+        r"The independent annotator judged each aggregate from the brightfield image and the PAC-1, CD62P and CD235a "
+        r"channels, with participant, cohort and pipeline classes hidden. "
+        r"Each aggregate was placed in exactly one class, so the class rows add up to the number inspected. "
+        r"Entries are counts. "
+        rf"Annotator~1 judged the same aggregates and agreed on the class of {agreement['composition_agree']} of "
+        rf"{agreement['n']}, with a Cohen's $\kappa$ of {agreement['composition_kappa']:.2f}."
     )
     lines = [
         "% Generated by src/r2_scores.py aggregate from the annotation app and validation/r2/ -- do not edit.",
@@ -669,9 +653,9 @@ def aggregate_table(items: pd.DataFrame, agreement: dict) -> str:
         "\t\\footnotesize",
         "\t\\sisetup{mode=match, reset-text-series=false, propagate-math-font=true}",
         f"\t\\caption{{\\protect\\revtextii{{{caption}}}}}\\label{{tab:aggcheck}}",
-        "\t\\revtextii{\\begin{tabular}{@{}lrrl@{}}",
+        "\t\\revtextii{\\begin{tabular}{@{}lrrr@{}}",
         "\t\t\\toprule",
-        "\t\t& " + " & ".join(rf"{COHORT_HEADS[c]}, $n = {n[c]}$" for c in cohorts) + r" \\",
+        "\t\tClass & " + " & ".join(COHORT_HEADS[c] for c in cohorts) + r" \\",
         "\t\t\\midrule",
         *["\t\t" + line for line in body],
         "\t\t\\bottomrule",
